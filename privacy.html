@@ -27,7 +27,7 @@ footer { padding: 18px 32px; border-top: 1px solid #e2e8f0; font-size: 13px; col
 <div class="wrap">
   <header>
     <h1>🧼 Unsub – Privacy Policy</h1>
-    <p>Last updated: November 21, 2026</p>
+    <p>Last updated: December 1, 2026</p>
   </header>
   <main>
     <p>Unsub (“Unsub,” “we,” “us”) is operated by Jennifer Borkowski, based in Illinois, USA. Unsub helps you unsubscribe from mailing lists and clean promotional email out of your inbox. This policy explains what information the app accesses, how it is used, and the choices you have. You can reach us at <a href="mailto:jenny@jentlestay.com">jenny@jentlestay.com</a>.</p>
@@ -43,6 +43,7 @@ footer { padding: 18px 32px; border-top: 1px solid #e2e8f0; font-size: 13px; col
       <li><strong>Unsubscribe information</strong> – the standard List-Unsubscribe and List-Unsubscribe-Post headers that senders include in those emails.</li>
       <li><strong>Google access credentials</strong> (OAuth tokens) that let the app act on your mailbox while you use it.</li>
     </ul>
+    <p><strong>Why gmail.modify:</strong> moving a sender’s emails to Trash requires permission to change labels on your messages. Google’s read-only Gmail permissions cannot move email to Trash, so gmail.modify is the narrowest permission that lets Unsub do what you ask. Unsub never uses it to send, permanently delete or edit the content of any email.</p>
     <p>Unsub <strong>does not</strong> access the body or attachments of your emails, your contacts, or any email outside the mailing-list emails described above. The only aggregated data we keep is anonymous counts (for example, “14 emails moved to Trash”) in our server logs, with no email address or other personal information attached.</p>
 
     <h2>3. How we use Google user data</h2>
@@ -53,7 +54,7 @@ footer { padding: 18px 32px; border-top: 1px solid #e2e8f0; font-size: 13px; col
       <li><strong>Moving emails to Trash</strong> – only emails from senders you choose. They stay recoverable in Gmail for 30 days. Unsub never permanently deletes email and never sends email from your account.</li>
       <li><strong>Checking your subscription</strong> – we look up your connected email address in our Stripe account.</li>
     </ul>
-    <p>We do <strong>not</strong> use Google user data for advertising, to build profiles, for credit or lending decisions, or to develop, improve or train artificial intelligence or machine learning models. We do not let anyone read your data except as described here, as needed for security, or as required by law.</p>
+    <p>We do <strong>not</strong> use Google user data for advertising, to build profiles, for credit or lending decisions, or to develop, improve or train artificial intelligence or machine learning models. <strong>No person reads your Google user data</strong>, unless (a) you give us permission for a specific message, for example when you ask for help; (b) it is necessary for security purposes, such as investigating abuse; (c) it is necessary to comply with the law; or (d) the data has been aggregated and anonymized and is used for internal operations.</p>
 
     <h2>4. How we share (transfer) Google user data</h2>
     <p>We do not sell Google user data, and we never transfer it to advertisers, data brokers, information resellers or AI/ML services. Data is shared only with these types of parties, only as needed to run Unsub:</p>
@@ -75,6 +76,8 @@ footer { padding: 18px 32px; border-top: 1px solid #e2e8f0; font-size: 13px; col
       <li>Our secret keys are stored in protected environment settings, not in our code.</li>
       <li>Our server logs do not record your email address, sender details or any email content.</li>
       <li>Unsubscribe requests are only sent to secure (https) public web addresses, never to private or internal ones.</li>
+      <li>Your login is held in a secure, HttpOnly browser cookie that page scripts cannot read and that is only sent over HTTPS to Unsub.</li>
+      <li>Our service providers (Render for hosting, Stripe for payments) process data only on our instructions to run Unsub, and receive only what is described in section 4.</li>
       <li>Access to our systems is limited to the app’s operator.</li>
     </ul>
     <p>No method of transmission or storage is perfectly secure, so we cannot guarantee absolute security.</p>
@@ -82,12 +85,12 @@ footer { padding: 18px 32px; border-top: 1px solid #e2e8f0; font-size: 13px; col
     <h2>6. Data retention and deletion</h2>
     <ul>
       <li><strong>Email details</strong> (senders, subjects, unsubscribe information) are read while the app is working and shown to you. We do not save them on our servers.</li>
-      <li><strong>Google access credentials</strong> are held in server memory only for your session and deleted when it ends (after at most 7 days), when you press <em>Reset</em>, or when our server restarts.</li>
-      <li><strong>In your browser</strong>, a session identifier, your email address and the list of senders you chose to keep are saved in local storage so the app remembers you. Pressing <em>Reset</em> removes your session and email address; clearing your browser data removes everything.</li>
-      <li><strong>Server logs</strong> contain only anonymous counts and no Google user data.</li>
+      <li><strong>Google access credentials</strong> are held in server memory only for your session and deleted when it ends (after at most 7 days), when you press <em>Sign out</em> or <em>Delete my data</em>, or when our server restarts. Signing out or deleting your data also revokes Unsub’s access in your Google Account.</li>
+      <li><strong>In your browser</strong>, a login cookie (a random identifier, kept for up to 7 days) lets the app remember you, and the list of senders you chose to keep is saved in local storage on your device. <em>Sign out</em> removes the cookie; <em>Delete my data</em> removes the cookie and the kept-senders list.</li>
+      <li><strong>Server logs</strong> contain only anonymous counts and no Google user data. They are kept by our hosting provider for no more than 30 days.</li>
       <li><strong>Billing records</strong> (your email address and subscription history) are kept by Stripe for as long as needed for billing, tax and legal purposes.</li>
     </ul>
-    <p><strong>To delete your data:</strong> press <em>Reset</em> in the app and revoke Unsub’s access in your Google Account at <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener">myaccount.google.com/permissions</a>. Revoking access immediately stops Unsub from reaching your mailbox. To delete your billing record, email <a href="mailto:jenny@jentlestay.com">jenny@jentlestay.com</a> and we will delete what we hold about you within 30 days, other than records we must keep by law.</p>
+    <p><strong>To delete your data:</strong> on the <em>Secure Access</em> tab, tap <em>Delete my data</em>. This revokes Unsub’s access to your Gmail, removes your login from our server and clears the data saved on your device. You can also revoke access yourself at any time at <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener">myaccount.google.com/permissions</a>. Deleting your data does not cancel a paid subscription; use <em>Manage or Cancel Subscription</em> for that. To delete your billing record, email <a href="mailto:jenny@jentlestay.com">jenny@jentlestay.com</a> and we will delete what we hold about you within 30 days, other than records we must keep by law.</p>
 
     <h2>7. Your emails stay recoverable</h2>
     <p>Emails Unsub moves to Trash can be restored from your Gmail Trash folder within 30 days.</p>

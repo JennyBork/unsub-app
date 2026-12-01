@@ -4,12 +4,12 @@ const dns = require('dns').promises;
 const net = require('net');
 const path = require('path');
 const { google } = require('googleapis');
-const session = require('express-session');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// Render sits behind a proxy. This line is REQUIRED for secure cookies to work there.
+// Render sits behind a proxy. This line is REQUIRED for secure cookies and real visitor IPs.
 app.set('trust proxy', 1);
+app.disable('x-powered-by'); // don't advertise "Express" to scanners
 
 // ============================================
 // ENVIRONMENT VARIABLES (Read from Render Dashboard)
@@ -22,7 +22,11 @@ const AZURE_CLIENT_ID = process.env.AZURE_CLIENT_ID;
 const AZURE_CLIENT_SECRET = process.env.AZURE_CLIENT_SECRET;
 const AZURE_TENANT_ID = process.env.AZURE_TENANT_ID;
 
-const SESSION_SECRET = process.env.SESSION_SECRET || 'unsub-secret-key-change-this-in-production';
+// The one public address the app should be used on (taken from the Google return address),
+// e.g. https://app.appunsub.com. Logins only work on one address, because the login
+// cookie belongs to the address that set it.
+const APP_ORIGIN = new URL(GMAIL_REDIRECT_URI).origin;
+const APP_HOST = new URL(GMAIL_REDIRECT_URI).hostname.toLowerCase();
 
 // STRIPE (set these on Render → Environment)
 // STRIPE_SECRET_KEY  = your sk_live_... key (REQUIRED – without it nobody gets in)
@@ -46,9 +50,48 @@ function accessCodeMatches(input) {
     });
 }
 
-// Middleware
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+// ============================================
+// SECURITY HEADERS (sent with every response – the security scan checks these)
+// ============================================
+app.use((req, res, next) => {
+    res.set({
+        'Content-Security-Policy': [
+            "default-src 'self'",
+            "script-src 'self'",                 // no inline scripts allowed
+            "style-src 'self' 'unsafe-inline'",  // page styles are written inline
+            "img-src 'self' data:",
+            "connect-src 'self'",
+            "font-src 'self'",
+            "object-src 'none'",
+            "base-uri 'self'",
+            "form-action 'self'",
+            "frame-ancestors 'none'",
+            'upgrade-insecure-requests'
+        ].join('; '),
+        'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+        'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'DENY',
+        'Referrer-Policy': 'strict-origin-when-cross-origin',
+        'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Cross-Origin-Resource-Policy': 'same-origin',
+        'Cache-Control': 'no-store, no-cache, must-revalidate, private'
+    });
+    next();
+});
+
+// The onrender.com address is a second copy of the app. Send visitors to the real one,
+// so logins, cookies and the security scan all use a single address.
+app.use((req, res, next) => {
+    const host = (req.hostname || '').toLowerCase();
+    if (host.endsWith('.onrender.com') && host !== APP_HOST && req.path !== '/health') {
+        return res.redirect(301, APP_ORIGIN + req.originalUrl);
+    }
+    next();
+});
+
+// Middleware (small size limits: the app only ever sends short requests)
+app.use(express.json({ limit: '50kb' }));
 
 // SECURITY: never let the public download your server code or package files
 app.use((req, res, next) => {
@@ -59,31 +102,88 @@ app.use((req, res, next) => {
     }
     next();
 });
+
+// ============================================
+// RATE LIMITS (stop bots hammering sign-in and the API)
+// ============================================
+function rateLimit(maxPerMinute) {
+    const hits = new Map();
+    setInterval(() => hits.clear(), 60 * 1000).unref();
+    return (req, res, next) => {
+        const key = req.ip || 'unknown';
+        const count = (hits.get(key) || 0) + 1;
+        hits.set(key, count);
+        if (count > maxPerMinute) {
+            res.set('Retry-After', '60');
+            return res.status(429).json({ success: false, message: 'Too many requests. Please wait a minute and try again.' });
+        }
+        next();
+    };
+}
+app.use('/auth', rateLimit(20));
+app.use('/api', rateLimit(60));
+
+// ============================================
+// PUBLIC PAGES (only these files are ever served – nothing else in the folder)
+// ============================================
+const sendPage = (file) => (req, res) => res.sendFile(path.join(__dirname, file));
+
 // HOMEPAGE: appunsub.com (and www.) show the marketing homepage; app.appunsub.com shows the app
-app.get(['/', '/index.html'], (req, res, next) => {
+app.get(['/', '/index.html'], (req, res) => {
     const host = (req.hostname || '').toLowerCase();
     if (host === 'appunsub.com' || host === 'www.appunsub.com') {
         return res.sendFile(path.join(__dirname, 'home.html'));
     }
-    next();
+    res.sendFile(path.join(__dirname, 'index.html'));
 });
-app.use(express.static(__dirname));
+app.get('/app.js', sendPage('app.js'));
+app.get('/privacy.html', sendPage('privacy.html'));
+app.get('/terms.html', sendPage('terms.html'));
+app.get('/robots.txt', (req, res) => res.type('text/plain').send('User-agent: *\nDisallow: /api/\nDisallow: /auth/\n'));
 
-// Session configuration
-app.use(session({
-    secret: SESSION_SECRET,
-    resave: false,
-    saveUninitialized: false,
-    cookie: {
-        secure: true,
-        sameSite: 'lax',
-        maxAge: 7 * 24 * 60 * 60 * 1000
+// ============================================
+// LOGIN COOKIE
+// The browser holds only a long random ID in a cookie that page scripts can't read
+// (HttpOnly), that is only sent over HTTPS (Secure) and not sent by other sites (SameSite).
+// The Google login itself stays in server memory.
+// ============================================
+const SESSION_COOKIE = '__Host-unsub_sid';
+const STATE_COOKIE = '__Host-unsub_state';
+const SESSION_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
+
+function readCookie(req, name) {
+    const header = req.headers.cookie || '';
+    for (const part of header.split(';')) {
+        const i = part.indexOf('=');
+        if (i > -1 && part.slice(0, i).trim() === name) return decodeURIComponent(part.slice(i + 1).trim());
     }
-}));
+    return null;
+}
 
-// Cache control headers
-app.use((req, res, next) => {
-    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+const cookieOptions = (maxAge) => ({ httpOnly: true, secure: true, sameSite: 'lax', path: '/', maxAge });
+
+// The signed-in customer for this request, or null
+function getUserSession(req) {
+    const sid = readCookie(req, SESSION_COOKIE);
+    if (!sid || !/^sess_[a-f0-9]{64}$/.test(sid)) return null;
+    const found = activeSessions[sid];
+    if (!found) return null;
+    if (Date.now() - found.createdAt > SESSION_MAX_AGE) { delete activeSessions[sid]; return null; }
+    return found;
+}
+
+// Block other websites from making a signed-in visitor's browser call our API.
+// Every real request from the app comes from our own address and sends JSON.
+app.use('/api', (req, res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD') return next();
+    const origin = req.headers.origin;
+    const expected = `${req.protocol}://${req.get('host')}`;
+    if (origin && origin !== expected) {
+        return res.status(403).json({ success: false, message: 'Request blocked.' });
+    }
+    if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) {
+        return res.status(415).json({ success: false, message: 'Unsupported request.' });
+    }
     next();
 });
 
@@ -108,11 +208,6 @@ function escapeHtml(value) {
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
-}
-
-// Safely place a value inside a <script> block
-function jsValue(value) {
-    return JSON.stringify(value).replace(/</g, '\\u003c');
 }
 
 // Which emails the app works on: Promotions + Updates tabs, only with an unsubscribe link.
@@ -216,13 +311,16 @@ async function requirePaid(userSession, res) {
     return false;
 }
 
+// Where Stripe sends people back to. Always our own address – never taken from the
+// request, so nobody can trick Stripe into returning customers to another site.
+// eslint-disable-next-line no-unused-vars
 function siteUrl(req) {
-    return `${req.protocol}://${req.get('host')}`;
+    return APP_ORIGIN;
 }
 
 // Remove sessions older than 7 days (once an hour)
 setInterval(() => {
-    const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    const cutoff = Date.now() - SESSION_MAX_AGE;
     for (const id of Object.keys(activeSessions)) {
         if (activeSessions[id].createdAt < cutoff) delete activeSessions[id];
     }
@@ -319,6 +417,15 @@ async function unsubscribeFromSender(gmail, messageIds) {
 // ============================================
 
 app.get('/auth/gmail', (req, res) => {
+    // Start the login on the same address Google will return to, so the cookies match
+    const host = (req.hostname || '').toLowerCase();
+    if (host !== APP_HOST) return res.redirect(APP_ORIGIN + '/auth/gmail');
+
+    // "state" is a one-time random value checked when Google sends the customer back.
+    // It stops another site from slipping its own Google login into a customer's browser.
+    const state = crypto.randomBytes(24).toString('hex');
+    res.cookie(STATE_COOKIE, state, cookieOptions(10 * 60 * 1000));
+
     const client = makeOAuthClient();
     const authUrl = client.generateAuthUrl({
         access_type: 'offline',
@@ -327,146 +434,77 @@ app.get('/auth/gmail', (req, res) => {
         scope: [
             'https://www.googleapis.com/auth/gmail.modify'
         ],
-        prompt: 'consent'
+        prompt: 'consent',
+        state
     });
     res.redirect(authUrl);
 });
 
+// Simple page for a sign-in problem (never shows technical error details)
+function authProblemPage(res, title, message) {
+    res.status(400).send(`
+        <html>
+            <head><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Unsub</title></head>
+            <body style="font-family: system-ui; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; background: #f4f7f6;">
+                <div style="text-align: center; background: white; padding: 40px; border-radius: 20px; box-shadow: 0 4px 20px rgba(0,0,0,0.1); max-width: 400px;">
+                    <h2 style="color: #ef4444; margin-bottom: 10px;">${escapeHtml(title)}</h2>
+                    <p style="color: #64748b; margin-bottom: 20px;">${escapeHtml(message)}</p>
+                    <a href="/" style="display:inline-block; background:#2c3e50; color:#fff; padding:12px 20px; border-radius:10px; text-decoration:none; font-weight:700;">Back to Unsub</a>
+                </div>
+            </body>
+        </html>
+    `);
+}
+
 app.get('/auth/google/callback', async (req, res) => {
-    const { code } = req.query;
+    const code = typeof req.query.code === 'string' ? req.query.code : '';
+    const state = typeof req.query.state === 'string' ? req.query.state : '';
+    const expectedState = readCookie(req, STATE_COOKIE);
+    res.clearCookie(STATE_COOKIE, { path: '/', secure: true, httpOnly: true, sameSite: 'lax' });
 
     if (!code) {
-        return res.send(`
-            <html>
-                <body style="font-family: system-ui; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; background: #f4f7f6;">
-                    <div style="text-align: center; background: white; padding: 40px; border-radius: 20px; box-shadow: 0 4px 20px rgba(0,0,0,0.1);">
-                        <h2 style="color: #ef4444; margin-bottom: 10px;">❌ Authentication Failed</h2>
-                        <p style="color: #64748b; margin-bottom: 20px;">Gmail access wasn't approved.</p>
-                        <a href="/" style="display:inline-block; background:#2c3e50; color:#fff; padding:12px 20px; border-radius:10px; text-decoration:none; font-weight:700;">Back to Unsub</a>
-                    </div>
-                </body>
-            </html>
-        `);
+        return authProblemPage(res, '❌ Authentication Failed', "Gmail access wasn't approved.");
+    }
+
+    // The state must match the one we set when this browser started the login
+    const stateOk = expectedState && state.length === expectedState.length &&
+        crypto.timingSafeEqual(Buffer.from(state), Buffer.from(expectedState));
+    if (!stateOk) {
+        return authProblemPage(res, '❌ Sign-in expired', 'Please start the Gmail connection again from the app.');
     }
 
     try {
         const client = makeOAuthClient();
         const { tokens } = await client.getToken(code);
+
+        // Google lets people untick permissions on the approval screen. Without
+        // gmail.modify the app can't work, so explain instead of failing later.
+        if (!String(tokens.scope || '').includes('https://www.googleapis.com/auth/gmail.modify')) {
+            client.revokeToken(tokens.access_token).catch(() => {});
+            return authProblemPage(res, 'Permission needed',
+                'Unsub needs the Gmail permission to list mailing-list senders and move their emails to Trash. Please connect again and leave that box ticked.');
+        }
         client.setCredentials(tokens);
 
         const gmail = google.gmail({ version: 'v1', auth: client });
         const profile = await gmail.users.getProfile({ userId: 'me' });
         const email = profile.data.emailAddress;
 
-        const sessionId = 'sess_' + crypto.randomBytes(24).toString('hex');
+        // A brand-new login ID every time someone signs in
+        const sessionId = 'sess_' + crypto.randomBytes(32).toString('hex');
         activeSessions[sessionId] = {
             provider: 'gmail',
             email: email,
             tokens: tokens,
             createdAt: Date.now()
         };
+        res.cookie(SESSION_COOKIE, sessionId, cookieOptions(SESSION_MAX_AGE));
 
         console.log('✅ New Gmail connection');
-
-        res.send(`
-            <html>
-                <head>
-                    <style>
-                        body {
-                            font-family: system-ui, -apple-system, sans-serif;
-                            display: flex;
-                            align-items: center;
-                            justify-content: center;
-                            height: 100vh;
-                            margin: 0;
-                            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-                        }
-                        .success-card {
-                            text-align: center;
-                            background: white;
-                            padding: 40px;
-                            border-radius: 20px;
-                            box-shadow: 0 10px 40px rgba(0,0,0,0.2);
-                            max-width: 400px;
-                        }
-                        .checkmark {
-                            width: 80px;
-                            height: 80px;
-                            border-radius: 50%;
-                            display: block;
-                            stroke-width: 2;
-                            stroke: #10b981;
-                            stroke-miterlimit: 10;
-                            margin: 0 auto 20px;
-                            animation: fill 0.4s ease-in-out 0.4s forwards, scale 0.3s ease-in-out 0.9s both;
-                        }
-                        .checkmark-circle {
-                            stroke-dasharray: 166;
-                            stroke-dashoffset: 166;
-                            stroke-width: 2;
-                            stroke-miterlimit: 10;
-                            stroke: #10b981;
-                            fill: none;
-                            animation: stroke 0.6s cubic-bezier(0.65, 0, 0.45, 1) forwards;
-                        }
-                        .checkmark-check {
-                            transform-origin: 50% 50%;
-                            stroke-dasharray: 48;
-                            stroke-dashoffset: 48;
-                            animation: stroke 0.3s cubic-bezier(0.65, 0, 0.45, 1) 0.8s forwards;
-                        }
-                        @keyframes stroke {
-                            100% { stroke-dashoffset: 0; }
-                        }
-                        @keyframes scale {
-                            0%, 100% { transform: none; }
-                            50% { transform: scale3d(1.1, 1.1, 1); }
-                        }
-                        @keyframes fill {
-                            100% { box-shadow: inset 0px 0px 0px 30px #10b981; }
-                        }
-                        h2 { color: #1e293b; margin-bottom: 10px; }
-                        p { color: #64748b; margin-bottom: 20px; }
-                    </style>
-                </head>
-                <body>
-                    <div class="success-card">
-                        <svg class="checkmark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 52 52">
-                            <circle class="checkmark-circle" cx="26" cy="26" r="25" fill="none"/>
-                            <path class="checkmark-check" fill="none" d="M14.1 27.2l7.1 7.2 16.7-16.8"/>
-                        </svg>
-                        <h2>✅ Connected Successfully!</h2>
-                        <p><strong>${escapeHtml(email)}</strong></p>
-                        <p>Taking you back to Unsub...</p>
-                    </div>
-                    <script>
-                        // Save the login in the browser so the app remembers it
-                        try {
-                            localStorage.setItem('unsub_session', ${jsValue(sessionId)});
-                            localStorage.setItem('unsub_email', ${jsValue(email)});
-                        } catch (e) { /* storage blocked – fall through to redirect */ }
-
-                        // Go straight back to the app, now connected
-                        setTimeout(() => {
-                            window.location.replace('/?session=' + encodeURIComponent(${jsValue(sessionId)}));
-                        }, 1200);
-                    </script>
-                </body>
-            </html>
-        `);
+        res.redirect('/?connected=1');
     } catch (error) {
         console.error('OAuth Error:', error.message);
-        res.send(`
-            <html>
-                <body style="font-family: system-ui; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; background: #f4f7f6;">
-                    <div style="text-align: center; background: white; padding: 40px; border-radius: 20px; box-shadow: 0 4px 20px rgba(0,0,0,0.1);">
-                        <h2 style="color: #ef4444; margin-bottom: 10px;">❌ Connection Failed</h2>
-                        <p style="color: #64748b; margin-bottom: 20px;">${escapeHtml(error.message)}</p>
-                        <a href="/" style="display:inline-block; background:#2c3e50; color:#fff; padding:12px 20px; border-radius:10px; text-decoration:none; font-weight:700;">Back to Unsub</a>
-                    </div>
-                </body>
-            </html>
-        `);
+        authProblemPage(res, '❌ Connection Failed', 'We could not connect to Gmail. Please try again.');
     }
 });
 
@@ -475,16 +513,14 @@ app.get('/auth/google/callback', async (req, res) => {
 // ============================================
 
 app.post('/api/connect', async (req, res) => {
-    const { sessionId } = req.body;
+    const userSession = getUserSession(req);
 
-    if (!sessionId || !activeSessions[sessionId]) {
+    if (!userSession) {
         return res.status(401).json({
             success: false,
             message: 'Not authenticated. Please connect your email first.'
         });
     }
-
-    const userSession = activeSessions[sessionId];
 
     // PAYWALL: no inbox access until Stripe confirms an active subscription
     if (!(await requirePaid(userSession, res))) return;
@@ -515,7 +551,6 @@ app.post('/api/connect', async (req, res) => {
             if (ids.length === 0) {
                 return res.json({
                     success: true,
-                    session: sessionId,
                     messages: [],
                     email: userSession.email
                 });
@@ -573,7 +608,6 @@ app.post('/api/connect', async (req, res) => {
 
             res.json({
                 success: true,
-                session: sessionId,
                 messages: validMessages,
                 email: userSession.email
             });
@@ -587,7 +621,7 @@ app.post('/api/connect', async (req, res) => {
         console.error('Fetch Error:', error.message);
         res.status(500).json({
             success: false,
-            message: 'Failed to fetch emails: ' + error.message
+            message: 'Failed to fetch emails. Please try again.'
         });
     }
 });
@@ -598,16 +632,14 @@ app.post('/api/connect', async (req, res) => {
 
 app.post('/api/zap', async (req, res) => {
     const { senders } = req.body;
-    const sessionId = req.headers['x-user-session'];
+    const userSession = getUserSession(req);
 
-    if (!sessionId || !activeSessions[sessionId]) {
+    if (!userSession) {
         return res.status(401).json({
             success: false,
             message: 'Not authenticated'
         });
     }
-
-    const userSession = activeSessions[sessionId];
 
     // PAYWALL: no zapping until Stripe confirms an active subscription
     if (!(await requirePaid(userSession, res))) return;
@@ -696,23 +728,43 @@ app.post('/api/zap', async (req, res) => {
 });
 
 // ============================================
-// SESSION VALIDATION
+// WHO IS SIGNED IN (the app asks this when it opens)
 // ============================================
 
-app.get('/api/session/:sessionId', (req, res) => {
-    const { sessionId } = req.params;
-    const found = activeSessions[sessionId];
+app.get('/api/me', (req, res) => {
+    const found = getUserSession(req);
+    if (!found) return res.json({ signedIn: false });
+    res.json({
+        signedIn: true,
+        email: found.email,
+        provider: found.provider,
+        paid: !!(found.paid || found.compAccess)
+    });
+});
 
+// ============================================
+// SIGN OUT / DELETE MY DATA
+// Revokes Unsub's Google access (so the permission disappears from the customer's
+// Google Account), forgets the login from server memory and removes the cookie.
+// ============================================
+
+app.post('/api/disconnect', async (req, res) => {
+    const sid = readCookie(req, SESSION_COOKIE);
+    const found = sid && activeSessions[sid];
     if (found) {
-        res.json({
-            valid: true,
-            email: found.email,
-            provider: found.provider,
-            paid: !!(found.paid || found.compAccess)
-        });
-    } else {
-        res.json({ valid: false });
+        delete activeSessions[sid];
+        const token = found.tokens && (found.tokens.refresh_token || found.tokens.access_token);
+        if (token) {
+            try {
+                await makeOAuthClient().revokeToken(token);
+            } catch (e) {
+                console.error('Token revoke failed:', e.message);
+            }
+        }
+        console.log('👋 Gmail disconnected and access revoked');
     }
+    res.clearCookie(SESSION_COOKIE, { path: '/', secure: true, httpOnly: true, sameSite: 'lax' });
+    res.json({ success: true });
 });
 
 // ============================================
@@ -720,8 +772,7 @@ app.get('/api/session/:sessionId', (req, res) => {
 // ============================================
 
 app.post('/api/checkout', async (req, res) => {
-    const sessionId = req.headers['x-user-session'];
-    const userSession = sessionId && activeSessions[sessionId];
+    const userSession = getUserSession(req);
     if (!userSession) {
         return res.status(401).json({ success: false, message: 'Please connect your Gmail first.' });
     }
@@ -737,8 +788,8 @@ app.post('/api/checkout', async (req, res) => {
             'line_items[0][price]': await getPriceId(),
             'line_items[0][quantity]': 1,
             client_reference_id: userSession.email,
-            success_url: `${base}/?session=${encodeURIComponent(sessionId)}&checkout=success`,
-            cancel_url: `${base}/?session=${encodeURIComponent(sessionId)}&checkout=cancelled`
+            success_url: `${base}/?checkout=success`,
+            cancel_url: `${base}/?checkout=cancelled`
         };
         // Reuse their old Stripe customer if they subscribed before; otherwise
         // lock the checkout to their Gmail address so the payment matches their login.
@@ -762,8 +813,7 @@ app.post('/api/checkout', async (req, res) => {
 // ============================================
 
 app.post('/api/redeem-code', (req, res) => {
-    const sessionId = req.headers['x-user-session'];
-    const userSession = sessionId && activeSessions[sessionId];
+    const userSession = getUserSession(req);
     if (!userSession) {
         return res.status(401).json({ success: false, message: 'Please connect your Gmail first.' });
     }
@@ -787,8 +837,7 @@ app.post('/api/redeem-code', (req, res) => {
 // ============================================
 
 app.post('/api/billing-portal', async (req, res) => {
-    const sessionId = req.headers['x-user-session'];
-    const userSession = sessionId && activeSessions[sessionId];
+    const userSession = getUserSession(req);
     if (!userSession) {
         return res.status(401).json({ success: false, message: 'Please connect your Gmail first.' });
     }
@@ -810,19 +859,36 @@ app.post('/api/billing-portal', async (req, res) => {
 });
 
 // ============================================
-// HEALTH CHECK
+// HEALTH CHECK (yes/no settings only – nothing about customers)
 // ============================================
 
 app.get('/health', (req, res) => {
     res.json({
         status: 'healthy',
-        uptime: process.uptime(),
-        activeSessions: Object.keys(activeSessions).length,
         gmailConfigured: !!GMAIL_CLIENT_ID,
         gmailSecretConfigured: !!GMAIL_CLIENT_SECRET,
-        stripeConfigured: !!STRIPE_SECRET_KEY,
-        azureConfigured: !!AZURE_CLIENT_ID
+        stripeConfigured: !!STRIPE_SECRET_KEY
     });
+});
+
+// ============================================
+// NOT FOUND + ERRORS (plain messages, never technical details)
+// ============================================
+
+app.use((req, res) => {
+    if (req.path.startsWith('/api/')) return res.status(404).json({ success: false, message: 'Not found' });
+    res.status(404).type('text/plain').send('Not found');
+});
+
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, next) => {
+    const status = err.status || err.statusCode || 500;
+    if (status >= 500) console.error('Server error:', err.message);
+    const safeStatus = status >= 400 && status < 600 ? status : 500;
+    if (req.path.startsWith('/api/')) {
+        return res.status(safeStatus).json({ success: false, message: safeStatus < 500 ? 'Bad request' : 'Something went wrong. Please try again.' });
+    }
+    res.status(safeStatus).type('text/plain').send(safeStatus < 500 ? 'Bad request' : 'Something went wrong');
 });
 
 // ============================================
@@ -833,12 +899,11 @@ const server = app.listen(PORT, () => {
     console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
     console.log(`🧼 Unsub Backend Server`);
     console.log(`🚀 Running on port ${PORT}`);
-    console.log(`🌐 https://unsub-app-w0c7.onrender.com`);
+    console.log(`🌐 ${APP_ORIGIN}`);
     console.log(`📧 Gmail OAuth: ${GMAIL_CLIENT_ID && GMAIL_CLIENT_SECRET ? 'Configured ✅' : 'Not configured ⚠️'}`);
     console.log(`📧 Azure OAuth: ${AZURE_CLIENT_ID ? 'Configured ✅' : 'Not configured ⚠️'}`);
     console.log(`💳 Stripe: ${STRIPE_SECRET_KEY ? 'Configured ✅' : 'NOT configured ⚠️ (set STRIPE_SECRET_KEY on Render – nobody can get in until you do)'}`);
     console.log(`🎟️ Access codes: ${ACCESS_CODES.length ? ACCESS_CODES.length + ' set ✅' : 'none set'}`);
-    console.log(`🔐 Session Secret: ${process.env.SESSION_SECRET ? 'Set ✅' : 'Using default ⚠️ (set SESSION_SECRET on Render)'}`);
     console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
 });
 
