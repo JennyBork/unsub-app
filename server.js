@@ -663,18 +663,33 @@ app.post('/api/zap', async (req, res) => {
         client.setCredentials(userSession.tokens);
         const gmail = google.gmail({ version: 'v1', auth: client });
 
+        // Gmail sometimes says "slow down" (429) or has a brief hiccup (5xx).
+        // Wait and try again a couple of times before giving up.
+        const withRetry = async (call) => {
+            for (let attempt = 0; ; attempt++) {
+                try {
+                    return await call();
+                } catch (err) {
+                    const code = err.code || (err.response && err.response.status);
+                    const retryable = code === 429 || code === 403 || (code >= 500 && code < 600);
+                    if (!retryable || attempt >= 2) throw err;
+                    await new Promise(r => setTimeout(r, 1500 * (attempt + 1)));
+                }
+            }
+        };
+
         // Zap one sender: unsubscribe (if they support one-click), then move their emails to Trash
-        const zapSender = async (sender) => {
+        const zapSenderOnce = async (sender) => {
             // Find EVERY mailing-list email from this sender (newest first)
             const ids = [];
             let pageToken;
             do {
-                const page = await gmail.users.messages.list({
+                const page = await withRetry(() => gmail.users.messages.list({
                     userId: 'me',
                     q: `from:${sender} ${MAILING_LIST_QUERY}`,
                     maxResults: 500,
                     pageToken: pageToken
-                });
+                }));
                 (page.data.messages || []).forEach(m => ids.push(m.id));
                 pageToken = page.data.nextPageToken;
             } while (pageToken && ids.length < 5000);
@@ -683,17 +698,27 @@ app.post('/api/zap', async (req, res) => {
 
             // Move them to Trash (recoverable for 30 days), 1000 at a time
             for (let i = 0; i < ids.length; i += 1000) {
-                await gmail.users.messages.batchModify({
+                await withRetry(() => gmail.users.messages.batchModify({
                     userId: 'me',
                     requestBody: {
                         ids: ids.slice(i, i + 1000),
                         addLabelIds: ['TRASH'],
                         removeLabelIds: ['INBOX']
                     }
-                });
+                }));
             }
 
             return { sender, trashed: ids.length, supported: unsub.supported, unsubscribed: unsub.unsubscribed };
+        };
+
+        // One sender's problem must never fail the whole batch: report it and carry on
+        const zapSender = async (sender) => {
+            try {
+                return await zapSenderOnce(sender);
+            } catch (err) {
+                console.error('Zap sender failed:', err.code || (err.response && err.response.status) || 'error');
+                return { sender, trashed: 0, supported: false, unsubscribed: false, failed: true };
+            }
         };
 
         // Only accept plain email addresses (blocks search-operator tricks)
@@ -707,14 +732,16 @@ app.post('/api/zap', async (req, res) => {
 
         const trashed = results.reduce((sum, r) => sum + r.trashed, 0);
         const unsubscribed = results.filter(r => r.unsubscribed).length;
+        const failed = results.filter(r => r.failed).length;
 
-        console.log(`⚡ Zapped ${results.length} senders (${unsubscribed} unsubscribed, ${trashed} emails moved to Trash)`);
+        console.log(`⚡ Zapped ${results.length} senders (${unsubscribed} unsubscribed, ${trashed} emails moved to Trash, ${failed} failed)`);
 
         res.json({
             success: true,
             count: results.length,
             trashed: trashed,
             unsubscribed: unsubscribed,
+            failed: failed,
             results: results,
             message: `Unsubscribed from ${unsubscribed} of ${results.length} senders and moved ${trashed} emails to Trash`
         });

@@ -258,6 +258,7 @@ function triggerSwipe(direction) {
                 if (d.needsPayment) { showPaywall(); return; }
                 if (!d.success) { updateTicker('Zap failed. Please try again.'); return; }
                 const r = (d.results && d.results[0]) || {};
+                if (r.failed) { updateTicker(`Gmail was busy and ${senderToZap} wasn't cleared. You can zap it from History Clean.`); return; }
                 if (r.trashed > 0) showTrashLink([senderToZap]);
                 updateTicker(r.unsubscribed
                     ? `Unsubscribed from ${senderToZap} and moved ${r.trashed} emails to Trash.`
@@ -284,32 +285,69 @@ async function executeZap() {
         return;
     }
 
-    updateTicker(`Unsubscribing and clearing ${emails.length} senders... this can take a minute.`);
+    // Send senders in small batches: faster replies, a progress count, and no size limit
+    const BATCH = 20;
+    const totals = { count: 0, unsubscribed: 0, trashed: 0 };
+    const done = [];
+    const failedSenders = [];
 
     try {
-        const response = await api('/api/zap', { senders: emails });
-        const data = await response.json();
+        for (let i = 0; i < emails.length; i += BATCH) {
+            const batch = emails.slice(i, i + BATCH);
+            updateTicker(`Cleaning senders ${i + 1}–${Math.min(i + BATCH, emails.length)} of ${emails.length}... please keep this page open.`);
 
-        if (data.needsPayment) { showPaywall(); return; }
+            const response = await api('/api/zap', { senders: batch });
+            const data = await response.json();
 
-        if (data.success) {
-            emails.forEach(e => markKept(e, false));
-            if (data.trashed > 0) showTrashLink(emails);
-            const skipped = data.count - data.unsubscribed;
-            alert(`🎉 Done! Unsubscribed from ${data.unsubscribed} of ${data.count} senders and moved ${data.trashed} emails to Trash.` +
-                (skipped > 0 ? `\n\n${skipped} sender${skipped === 1 ? " doesn't" : "s don't"} support automatic unsubscribe, so their emails were cleared from your inbox only.` : '') +
-                `\n\nMost senders stop within 2 days.`);
-            setListMessage('✨ Done! Selected senders unsubscribed and cleared.');
-            updateTicker(`Unsubscribed from ${data.unsubscribed} of ${data.count} senders. Moved ${data.trashed} emails to Trash.`);
-        } else {
-            alert('Failed to zap senders. Please try again.');
-            updateTicker('Zap failed. Please try again.');
+            if (data.needsPayment) { showPaywall(); return; }
+            if (response.status === 401) {
+                alert('Your session expired. Please connect your Gmail again.');
+                resetScreen('Session expired. Please reconnect your Gmail.');
+                return;
+            }
+            if (!data.success) {
+                batch.forEach(e => failedSenders.push(e)); // whole batch failed: keep them listed
+                continue;
+            }
+
+            (data.results || []).forEach(r => {
+                if (r.failed) { failedSenders.push(r.sender); return; }
+                totals.count++;
+                totals.trashed += r.trashed || 0;
+                if (r.unsubscribed) totals.unsubscribed++;
+                done.push(r.sender);
+                markKept(r.sender, false);
+                removeHistoryRow(r.sender); // cleared senders leave the list right away
+            });
         }
     } catch (e) {
         console.error('Zap Error:', e);
-        alert('Failed to zap senders. Please try again.');
-        updateTicker('Zap error occurred.');
+        // Anything not finished stays on the list so it can be zapped again
+        emails.forEach(e2 => { if (!done.includes(e2) && !failedSenders.includes(e2)) failedSenders.push(e2); });
     }
+
+    if (totals.trashed > 0) showTrashLink(done);
+
+    const skipped = totals.count - totals.unsubscribed;
+    let message = '';
+    if (totals.count > 0) {
+        message = `🎉 Done! Unsubscribed from ${totals.unsubscribed} of ${totals.count} senders and moved ${totals.trashed} emails to Trash.` +
+            (skipped > 0 ? `\n\n${skipped} sender${skipped === 1 ? " doesn't" : "s don't"} support automatic unsubscribe, so their emails were cleared from your inbox only.` : '') +
+            `\n\nMost senders stop within 2 days.`;
+    }
+    if (failedSenders.length > 0) {
+        message += (message ? '\n\n' : '') +
+            `${failedSenders.length} sender${failedSenders.length === 1 ? " wasn't" : "s weren't"} cleared because Gmail was busy. ` +
+            `${failedSenders.length === 1 ? "It's" : "They're"} still ticked in the list. Tap "Zap Selected Senders" again to retry.`;
+    }
+    alert(message);
+
+    if (document.querySelectorAll('#ui-list .sender-item').length === 0) {
+        setListMessage('✨ Done! Selected senders unsubscribed and cleared.');
+    }
+    updateTicker(failedSenders.length
+        ? `Cleared ${totals.count} senders. ${failedSenders.length} still to retry.`
+        : `Unsubscribed from ${totals.unsubscribed} of ${totals.count} senders. Moved ${totals.trashed} emails to Trash.`);
 }
 
 // ============================================
