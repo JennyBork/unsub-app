@@ -35,6 +35,13 @@ body { background-color: #f4f7f6; color: #222; display: flex; justify-content: c
 .price-amount { font-size: 34px; font-weight: 900; color: #1e293b; }
 .price-subtitle { font-size: 12px; color: #64748b; margin-top: 2px; }
 .trust-banner { text-align: center; font-size: 11px; color: #64748b; margin-top: 2px; line-height: 1.4; }
+.app-footer { padding: 8px 10px; background: #ffffff; border-top: 1px solid #e2e8f0; text-align: center; font-size: 11px; color: #64748b; }
+.app-footer a { color: #64748b; }
+.how-step { display:flex; gap:10px; align-items:flex-start; text-align:left; margin-bottom:8px; }
+.how-num { flex:0 0 22px; height:22px; border-radius:50%; background:#e74c3c; color:#fff; font-size:12px; font-weight:700; display:flex; align-items:center; justify-content:center; }
+.how-text { font-size:12px; color:#475569; line-height:1.45; }
+.faq details { text-align:left; border-top:1px solid #e2e8f0; padding:8px 0; font-size:12px; color:#475569; line-height:1.5; }
+.faq summary { font-weight:700; color:#1e293b; cursor:pointer; }
 .loading-text { text-align: center; padding: 40px; color: #64748b; font-style: italic; font-size: 13px; line-height: 1.5; }
 </style>
 </head>
@@ -49,7 +56,7 @@ body { background-color: #f4f7f6; color: #222; display: flex; justify-content: c
   <div class="tab-bar">
     <button class="tab-button active" id="tab-list" data-action="switch-view" data-view="list">History Clean</button>
     <button class="tab-button" id="tab-swipe" data-action="switch-view" data-view="swipe">Daily Swipe</button>
-    <button class="tab-button" id="tab-pay" data-action="switch-view" data-view="pay">Secure Access</button>
+    <button class="tab-button" id="tab-pay" data-action="switch-view" data-view="pay">Pricing</button>
   </div>
   
   <div class="live-feed-ticker" id="app-ticker">🤖 Status: Loading...</div>
@@ -73,10 +80,23 @@ body { background-color: #f4f7f6; color: #222; display: flex; justify-content: c
     <!-- VIEW 2: DAILY SWIPE -->
     <div id="view-swipe-container" class="hidden deck-workspace">
       <div id="provider-login-screen" style="width:100%; background:#ffffff; border:1px solid #e2e8f0; padding:20px; border-radius:20px; box-shadow:0 4px 6px rgba(0,0,0,0.02); text-align:center;">
-        <h3 style="font-size:16px; color:#1e293b; margin-bottom:10px;">Connect your Gmail</h3>
-        <p style="font-size:12px; color:#64748b; margin-bottom:15px; line-height:1.5;">You'll sign in on Google's own page. Unsub asks for one Gmail permission so it can list your mailing-list senders and move their emails to Trash when you choose. Unsub never sees your password, never reads email bodies or attachments, and never sends email.</p>
+        <h2 style="font-size:20px; color:#1e293b; margin-bottom:8px;">Clean your Gmail in one tap</h2>
+        <p style="font-size:13px; color:#475569; margin-bottom:14px; line-height:1.5;">Unsub finds the mailing lists clogging your inbox, sorted by how much they send. Tap Zap to unsubscribe where the sender supports it and move their existing emails to Trash, recoverable for 30 days.</p>
+        <div style="margin-bottom:14px;">
+          <div class="how-step"><div class="how-num">1</div><div class="how-text"><strong>Connect Gmail</strong> on Google's own sign-in page. No password is ever shared with Unsub.</div></div>
+          <div class="how-step"><div class="how-num">2</div><div class="how-text"><strong>See your senders.</strong> Clear years of promos at once in History Clean, or go one sender at a time in Daily Swipe.</div></div>
+          <div class="how-step"><div class="how-num">3</div><div class="how-text"><strong>Tap Zap.</strong> Keep any sender you want with one tap.</div></div>
+        </div>
         <button data-action="connect-gmail" class="zap-button" style="background-color:#2c3e50; box-shadow:0 4px 12px rgba(44,62,80,0.25);">Connect Gmail</button>
-        <p style="font-size:11px; color:#94a3b8; margin-top:12px; line-height:1.4;">Gmail only for now. By connecting you agree to our <a href="/terms.html" target="_blank" rel="noopener" style="color:#64748b;">Terms</a> and <a href="/privacy.html" target="_blank" rel="noopener" style="color:#64748b;">Privacy Policy</a>.</p>
+        <p style="font-size:12px; color:#1e293b; font-weight:700; margin-top:10px;">$1.99 per month. Cancel anytime.</p>
+        <p style="font-size:11px; color:#94a3b8; margin-top:6px; line-height:1.4;">Gmail only for now. By connecting you agree to our <a href="/terms.html" target="_blank" rel="noopener" style="color:#64748b;">Terms</a> and <a href="/privacy.html" target="_blank" rel="noopener" style="color:#64748b;">Privacy Policy</a>.</p>
+        <div class="faq" style="margin-top:14px;">
+          <details><summary>What can Unsub see in my Gmail?</summary>Unsub asks for one Gmail permission, so it can list your mailing-list senders and move their emails to Trash when you choose. It reads sender, subject and unsubscribe headers only. It never reads email bodies or attachments, and never sends email.</details>
+          <details><summary>Does Zap always unsubscribe me?</summary>Where a sender supports one-click unsubscribe, Zap unsubscribes you and trashes their mail. Where they don't, Zap still trashes their mail and labels it "Clear from inbox only". Trashed mail is recoverable for 30 days. Unsubscribing itself can't be undone here.</details>
+          <details><summary>Are my receipts safe?</summary>Yes. Unsub only touches emails in Promotions and Updates that contain an unsubscribe link, so receipts and personal email are left alone.</details>
+          <details><summary>Do you sell my data?</summary>No. We don't sell data, show ads, or use your Gmail data to train AI. The $1.99 pays for hosting and support. Read the <a href="/privacy.html" target="_blank" rel="noopener" style="color:#64748b;">Privacy Policy</a> for details.</details>
+          <details><summary>How do I stop?</summary>Cancel anytime from the Pricing tab. "Sign out" and "Delete my data" revoke Unsub's access to your Gmail.</details>
+        </div>
       </div>
 
       <!-- Tinder Deck Interface -->
@@ -107,7 +127,7 @@ body { background-color: #f4f7f6; color: #222; display: flex; justify-content: c
       </div>
     </div>
 
-    <!-- VIEW 3: SECURE ACCESS (STRIPE) -->
+    <!-- VIEW 3: PRICING (STRIPE) -->
     <div id="view-pay-container" class="hidden pay-workspace">
       <div class="premium-badge">UNSUB MEMBERSHIP</div>
       <div class="price-hero">
@@ -116,10 +136,12 @@ body { background-color: #f4f7f6; color: #222; display: flex; justify-content: c
       </div>
       <div style="background:#ffffff; border:1px solid #e2e8f0; padding:16px; border-radius:16px; text-align:center; box-shadow:0 4px 6px rgba(0,0,0,0.02); display:flex; flex-direction:column; gap:12px;">
         <p style="font-size:12px; color:#475569; line-height:1.5; text-align:left;">Unsubscribe from unwanted mailing lists and clear out old clutter in one tap. When you zap a sender, Unsub sends an unsubscribe request for you and moves their promotional emails to Trash (where they stay recoverable for 30 days). Most senders stop emailing within two days. If a sender doesn't support automatic unsubscribing, Unsub still flags them and clears their emails from your inbox. Use History Clean to tackle many senders at once, or Daily Swipe to go sender by sender. Currently supports Gmail.</p>
+        <p style="font-size:12px; color:#475569; line-height:1.5; text-align:left;">Where a sender supports one-click unsubscribe, Zap unsubscribes you and trashes their mail. Where they don't, Zap still trashes their mail, and we'll tell you it couldn't unsubscribe at the source. Trashed mail is recoverable for 30 days; unsubscribing itself can't be undone here.</p>
         <p id="paywall-status" style="font-size:12px; font-weight:700; color:#b45309; background:#fef3c7; border-radius:10px; padding:10px;">Step 1: Connect your Gmail on the "Daily Swipe" tab. Step 2: Subscribe here to unlock cleaning.</p>
         <button id="subscribe-button" class="zap-button" style="background-color:#10b981; box-shadow:0 4px 15px rgba(16,185,129,0.3);" data-action="subscribe">Subscribe Securely Via Stripe</button>
         <div id="access-code-area">
           <a href="#" data-action="toggle-access-code" style="font-size:12px; color:#64748b;">Have an access code?</a>
+          <div style="font-size:11px; color:#94a3b8; margin-top:4px;">Access codes are given to invited testers and reviewers. They unlock the app without a subscription.</div>
           <div id="access-code-box" class="hidden" style="display:flex; gap:8px; margin-top:8px;">
             <input id="access-code-input" type="text" placeholder="Enter code" autocomplete="off" style="flex:1; padding:10px; font-size:14px; border:1px solid #cbd5e1; border-radius:10px; user-select:text;">
             <button data-action="redeem-code" style="background:#2c3e50; color:#fff; border:none; padding:10px 16px; border-radius:10px; font-weight:700; cursor:pointer;">Apply</button>
@@ -129,12 +151,14 @@ body { background-color: #f4f7f6; color: #222; display: flex; justify-content: c
       </div>
       <div class="trust-banner">Billed monthly until you cancel. Cancel anytime with the Manage or Cancel Subscription button. Payments are processed securely by Stripe; we never see your card details.</div>
       <div class="trust-banner" style="margin-top:6px;">
-        <a href="/privacy.html" target="_blank" rel="noopener" style="color:#64748b;">Privacy Policy</a> ·
-        <a href="/terms.html" target="_blank" rel="noopener" style="color:#64748b;">Terms</a> ·
-        <a href="mailto:jenny@jentlestay.com" style="color:#64748b;">Contact</a> ·
         <a href="#" data-action="delete-data" style="color:#b91c1c;">Delete my data</a>
       </div>
     </div>
+  </div>
+  <div class="app-footer">
+    <a href="/privacy.html" target="_blank" rel="noopener">Privacy Policy</a> ·
+    <a href="/terms.html" target="_blank" rel="noopener">Terms</a> ·
+    <a href="mailto:jenny@jentlestay.com">Contact</a>
   </div>
 </div>
 

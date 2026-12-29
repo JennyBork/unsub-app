@@ -372,10 +372,10 @@ function showPaywall() {
     currentIndex = 0;
     document.getElementById('sender-name').innerText = '🔒 Subscription required';
     document.getElementById('sender-email').innerText = 'Subscribe for $1.99/month to start cleaning.';
-    document.getElementById('sender-subject').innerText = 'Tap the "Secure Access" tab to subscribe.';
+    document.getElementById('sender-subject').innerText = 'Tap the "Pricing" tab to subscribe.';
     document.getElementById('queue-counter').innerText = 'Locked';
     document.getElementById('master-select-all-header').classList.add('hidden');
-    setListMessage('🔒 Subscribe on the "Secure Access" tab to unlock cleaning.');
+    setListMessage('🔒 Subscribe on the "Pricing" tab to unlock cleaning.');
     setPaidUI(false);
     updateTicker(`Connected as ${userEmail}. Subscription required to continue.`);
     switchView('pay');
